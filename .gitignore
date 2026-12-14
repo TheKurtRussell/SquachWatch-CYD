@@ -9,3 +9,4 @@ test/out/
 
 # OpenSCAD Customizer parameter sets (they override the .scad defaults)
 enclosure/**/*.json
+src/ragnar_secrets.h
