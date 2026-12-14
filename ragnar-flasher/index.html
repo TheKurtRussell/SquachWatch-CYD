@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ragnar &mdash; Tab5 flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { background:#0e0b07; color:#e8d9b5; font-family:system-ui,sans-serif;
+           max-width:620px; margin:0 auto; padding:2.5em 1.2em; line-height:1.5; }
+    h1 { color:#c8922e; font-size:1.9em; margin:0 0 .2em; }
+    .sub { color:#8c7a56; margin-top:0; }
+    .card { background:#1c160d; border:1px solid #46361c; border-radius:14px;
+            padding:1.2em 1.4em; margin:1.4em 0; }
+    b { color:#e0b848; }
+    code { background:#000; padding:.1em .4em; border-radius:4px; color:#9ab0b8; }
+    esp-web-install-button { --esp-tools-button-color:#0e0b07;
+            --esp-tools-button-text-color:#e0b848; }
+    a { color:#60b0b8; }
+    .warn { color:#b0a070; font-size:.92em; }
+  </style>
+</head>
+<body>
+  <h1>&#9876; Ragnar</h1>
+  <p class="sub">The C.H.I.P. recon face for the M5Stack Tab5 (ESP32-P4).</p>
+
+  <div class="card">
+    <p>Plug the Tab5 into this computer by <b>USB-C</b>, then click Install and
+       pick the Tab5's serial port. Flashing takes a minute.</p>
+    <esp-web-install-button manifest="./manifest-tab5-ragnar.json"></esp-web-install-button>
+    <p class="warn">Use Chrome or Edge on a desktop (Web Serial). This replaces
+       whatever firmware is on the Tab5 &mdash; to return to SquatchWatch, run its
+       own flasher.</p>
+  </div>
+
+  <div class="card">
+    <p>Once it boots it joins your WiFi and shows Ragnar's rank, XP, and the
+       villages and loot the C.H.I.P. agent has found. If it says
+       <b>WIFI DOWN</b> or <b>NO AGENT</b>, check that the C.H.I.P. is running
+       <code>ragnar.py</code> and that the build's WiFi details and agent URL
+       are set.</p>
+  </div>
+</body>
+</html>
