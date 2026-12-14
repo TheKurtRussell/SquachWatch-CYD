@@ -1,0 +1,79 @@
+name: Ragnar flasher
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['ragnar-v*']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ragnar-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Write config header from secrets
+        env:
+          WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          WIFI_PASS: ${{ secrets.WIFI_PASS }}
+          RAGNAR_URL: ${{ vars.RAGNAR_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          def c(s):
+              return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+          url = os.environ.get("RAGNAR_URL") or "http://192.168.0.177:8000/face"
+          with open("src/ragnar_secrets.h", "w") as f:
+              f.write("#pragma once\n")
+              f.write("#define RAGNAR_WIFI_SSID %s\n" % c(os.environ.get("WIFI_SSID", "")))
+              f.write("#define RAGNAR_WIFI_PASS %s\n" % c(os.environ.get("WIFI_PASS", "")))
+              f.write("#define RAGNAR_URL %s\n" % c(url))
+          print("wrote src/ragnar_secrets.h (ssid set:",
+                bool(os.environ.get("WIFI_SSID")), "url:", url, ")")
+          PY
+
+      - name: Build tab5-ragnar
+        run: pio run -e tab5-ragnar
+
+      - name: Assemble flasher site
+        run: |
+          set -e
+          mkdir -p site
+          cp ragnar-flasher/index.html site/
+          cp ragnar-flasher/manifest-tab5-ragnar.json site/
+          B=.pio/build/tab5-ragnar
+          cp "$B/bootloader.bin" site/tab5-ragnar-bootloader.bin
+          cp "$B/partitions.bin" site/tab5-ragnar-partitions.bin
+          cp "$B/firmware.bin"   site/tab5-ragnar-firmware.bin
+          BA=$(ls ~/.platformio/packages/framework-arduinoespressif32*/tools/partitions/boot_app0.bin | head -n1)
+          cp "$BA" site/tab5-ragnar-boot_app0.bin
+          echo "Flasher site contents:"; ls -l site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
