@@ -558,7 +558,8 @@ static void drawHome() {
 }
 
 // ---- HOSTS ------------------------------------------------------------------
-static const int ROWS_H = 8;
+static const int ROWS_H = 6;
+static const int PAGE_Y = 548, PAGE_H = 60;   // pager sits clear below the rows
 static void drawHosts() {
     txt(24, 88, "DEVICES ON THE NETWORK", COL_AMBER, 3, TL);
     reg(24, 84, 560, 40, K_INFO, 0, H_HOST);
@@ -583,9 +584,9 @@ static void drawHosts() {
     // paging
     int pages = (hostCount + ROWS_H - 1) / ROWS_H;
     if (pages > 1) {
-        button(24, SCR_H - 150, 150, 70, "< PREV", COL_EDGE, K_PGUP, H_NONE);
-        button(200, SCR_H - 150, 150, 70, "NEXT >", COL_EDGE, K_PGDN, H_NONE);
-        txt(380, SCR_H - 128, "page " + String(hostPage + 1) + "/" + String(pages),
+        button(24, PAGE_Y, 160, PAGE_H, "< PREV", COL_EDGE, K_PGUP, H_NONE);
+        button(200, PAGE_Y, 160, PAGE_H, "NEXT >", COL_EDGE, K_PGDN, H_NONE);
+        txt(390, PAGE_Y + 20, "page " + String(hostPage + 1) + "/" + String(pages),
             COL_DIM, 2, TL);
     }
 }
@@ -629,7 +630,7 @@ static void drawDetail() {
 }
 
 // ---- AIRSPACE ---------------------------------------------------------------
-static const int ROWS_A = 9;
+static const int ROWS_A = 7;
 static void drawAir() {
     txt(24, 88, "WIFI AIRSPACE  (" + String(apCount) + " seen)", COL_AMBER, 3, TL);
     button(SCR_W - 300, 80, 276, 56, "SURVEY", COL_AMBER, K_SURVEY, H_SURVEY);
@@ -659,9 +660,9 @@ static void drawAir() {
         txt(SCR_W / 2, 340, "No survey yet - tap SURVEY", COL_DIM, 3, TC);
     int pages = (apCount + ROWS_A - 1) / ROWS_A;
     if (pages > 1) {
-        button(24, SCR_H - 150, 150, 70, "< PREV", COL_EDGE, K_PGUP, H_NONE);
-        button(200, SCR_H - 150, 150, 70, "NEXT >", COL_EDGE, K_PGDN, H_NONE);
-        txt(380, SCR_H - 128, "page " + String(apPage + 1) + "/" + String(pages),
+        button(24, PAGE_Y, 160, PAGE_H, "< PREV", COL_EDGE, K_PGUP, H_NONE);
+        button(200, PAGE_Y, 160, PAGE_H, "NEXT >", COL_EDGE, K_PGDN, H_NONE);
+        txt(390, PAGE_Y + 20, "page " + String(apPage + 1) + "/" + String(pages),
             COL_DIM, 2, TL);
     }
 }
