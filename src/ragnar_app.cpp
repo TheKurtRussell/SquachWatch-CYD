@@ -1,22 +1,18 @@
 // Ragnar console for the M5Stack Tab5 (ESP32-P4) — the "face" + control head
 // of the C.H.I.P. + Tab5 Bjorn/Ragnar cyberdeck.
 //
-// Three touch screens — HOME (the saga face), HOSTS (devices + drill-in),
-// AIRSPACE (WiFi survey) — with buttons wired to the C.H.I.P. agent's command
-// channel (scan now / deep-scan a host / survey APs), and a HELP ("?") mode
-// that explains every term, port, service and control in plain English.
+// Screens: HOME (saga face), HOSTS (devices + drill-in detail with identify /
+// ping / open-on-phone), AIRSPACE (passive WiFi survey). Buttons drive the
+// C.H.I.P. agent's command channel. A HELP ("?") mode explains every term.
 //
-// Scope: authorized recon only — discovery, inventory, passive WiFi survey.
-// No attacks. Talks to the Ragnar agent over HTTP on your own/authorized LAN.
+// Scope: authorized recon only — discovery, inventory, passive survey, ping,
+// and opening a device's own web page. No attacks.
 //
-// SAFETY: panel + power + the C6 radio come up through M5GFX exactly as the
-// SquatchWatch Tab5 build does (M5GFX programs the PI4IO expanders that gate
-// the panel and the battery charger), so charging and the P4<->C6 link are
-// untouched. Its own app in its own build; the SquatchWatch flasher restores
-// the Tab5 anytime.
+// SAFETY: panel/power/C6 come up through M5GFX exactly as the SquatchWatch
+// Tab5 build does, so charging and the P4<->C6 link are untouched. Its own
+// app in its own build; the SquatchWatch flasher restores the Tab5 anytime.
 //
-// Built only under -DRAGNAR (the [env:tab5-ragnar] build); compiles to nothing
-// elsewhere so it can live in src/ beside SquatchWatch's main.cpp.
+// Built only under -DRAGNAR (the [env:tab5-ragnar] build).
 #if defined(RAGNAR)
 
 #include <Arduino.h>
@@ -46,7 +42,6 @@
 #define SERIAL_BAUD 115200
 #endif
 
-// ---- palette (RGB565) -------------------------------------------------------
 static constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
     return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
@@ -65,24 +60,24 @@ static const uint16_t COL_STEELD= rgb(74, 82, 92);
 static M5GFX    display;
 static M5Canvas canvas(&display);
 static int SCR_W = 1280, SCR_H = 720;
-static String gBase = "";              // http://ip:port  (RAGNAR_URL minus /face)
+static String gBase = "";
 
-// ---- screens ---------------------------------------------------------------
 enum { SCR_HOME = 0, SCR_HOSTS, SCR_DETAIL, SCR_AIR };
 static int  screen = SCR_HOME;
 static bool helpMode = false;
-static int  hostPage = 0, apPage = 0;
-static int  selHost = 0;
+static int  hostPage = 0, apPage = 0, selHost = 0;
 static uint32_t refetchHostsAt = 0, refetchApsAt = 0;
 static String toast = "";
 static uint32_t toastUntil = 0;
+static String openUrl = "";     // when set, the OPEN (QR) modal is showing
 
-// ---- help topics ------------------------------------------------------------
+// ---- help -------------------------------------------------------------------
 enum {
     H_NONE = 0, H_RANK, H_XP, H_VILLAGES, H_STANDING, H_LOOT, H_TREASURE,
     H_SCAN, H_RESCAN, H_DEEP, H_SURVEY, H_HOST, H_PORT, H_SSH, H_HTTP, H_HTTPS,
     H_SMB, H_RDP, H_DNS, H_FTP, H_TELNET, H_VNC, H_DB, H_PRINTER, H_MQTT,
-    H_AP, H_SSID, H_BSSID, H_SIGNAL, H_ENC, H_HELPMODE
+    H_AP, H_SSID, H_BSSID, H_SIGNAL, H_ENC, H_HELPMODE,
+    H_KIND, H_OS, H_TITLE, H_PING, H_OPEN
 };
 static int helpOpen = H_NONE;
 
@@ -118,6 +113,11 @@ static const char* helpTitle(int t) {
         case H_SIGNAL: return "Signal";
         case H_ENC: return "Encryption";
         case H_HELPMODE: return "Help mode";
+        case H_KIND: return "Device type";
+        case H_OS: return "Operating system";
+        case H_TITLE: return "Web page title";
+        case H_PING: return "Ping";
+        case H_OPEN: return "Open on phone";
     }
     return "";
 }
@@ -126,112 +126,111 @@ static const char* helpBody(int t) {
     switch (t) {
         case H_RANK: return
             "Ragnar's rank rises as the C.H.I.P. maps more of the network.\n"
-            "It is just a fun score for how much has been discovered -\n"
-            "Thrall, Karl, Huscarl, Raider, Berserker, Jarl, Konungr.";
+            "A fun score for how much is discovered - Thrall, Karl, Huscarl,\n"
+            "Raider, Berserker, Jarl, Konungr.";
         case H_XP: return
-            "Experience points. Earned for every device found (10 each)\n"
-            "and every open service found (5 each). More mapped = higher rank.";
+            "Experience points: 10 per device found, 5 per open service.\n"
+            "More mapped = higher rank.";
         case H_VILLAGES: return
-            "The number of distinct devices the C.H.I.P. has ever seen on\n"
-            "the network - computers, phones, printers, the router, etc.\n"
+            "Distinct devices the C.H.I.P. has ever seen on the network.\n"
             "Each 'village' is one host (one IP address).";
         case H_STANDING: return
-            "How many of those devices are powered on and responding right\n"
-            "now. A device that was seen before but is off shows as found\n"
-            "but not standing.";
+            "How many of those devices are powered on and responding now.";
         case H_LOOT: return
-            "The total number of open 'services' found across all devices.\n"
-            "An open service is a door a device is holding open to talk to\n"
-            "other machines (see Port / service).";
+            "Total open services found across all devices - each is a door\n"
+            "a device holds open to talk to other machines.";
         case H_TREASURE: return
-            "Named loot - notable services worth recognizing, like an SSH\n"
-            "login, a web page, or a file share. Tap a service in a host's\n"
-            "detail to learn what it is.";
+            "Named loot - notable services like SSH, a web page, or a file\n"
+            "share. Tap a service in a host's detail to learn what it is.";
         case H_SCAN: return
-            "Tells the C.H.I.P. to sweep the whole network right now instead\n"
-            "of waiting for its 15-minute timer. It pings every address,\n"
-            "then checks common ports on whatever answers.";
+            "Sweeps the whole network now instead of waiting for the timer.\n"
+            "Pings every address, then checks common ports on what answers.";
         case H_RESCAN: return
-            "Same as Scan now, then refreshes this device list when the\n"
-            "sweep finishes. Use it after plugging in something new.";
+            "Same as Scan now, then refreshes this device list when done.";
         case H_DEEP: return
-            "Runs a closer scan of just THIS device - it asks each open\n"
-            "service what software and version it is running. Slower, but\n"
-            "it turns 'http' into e.g. 'lighttpd 1.4'. Only do this on your\n"
-            "own or authorized devices.";
+            "A closer look at THIS device: asks each open service what\n"
+            "software/version it runs, and guesses the operating system and\n"
+            "web page name. Slower. Only on your own/authorized devices.";
         case H_SURVEY: return
-            "Lists the WiFi access points the C.H.I.P. can hear. This is\n"
-            "passive - it just listens for the beacons every router already\n"
-            "broadcasts - so it is fine to do anywhere.";
+            "Lists the WiFi access points the C.H.I.P. can hear. Passive -\n"
+            "it only listens to beacons routers already broadcast.";
         case H_HOST: return
             "A host is one device on the network, identified by its IP\n"
-            "address (like 192.168.0.42). Tap a host to see which services\n"
-            "it has open and learn what each one does.";
+            "address. Tap a host to see what it is and what it has open.";
         case H_PORT: return
-            "A port is a numbered doorway on a device. Each open port is a\n"
-            "service listening for connections. The number usually tells you\n"
-            "what it is (22=SSH, 80=web, 445=file share, and so on).";
+            "A port is a numbered doorway. Each open port is a service\n"
+            "listening. The number usually tells you what it is.";
         case H_SSH: return
-            "Secure Shell. A remote-login service - it lets someone with the\n"
-            "right credentials open a command line on this device over the\n"
-            "network. Common on servers, Pis, and network gear.";
+            "Secure Shell - remote command-line login. Common on servers,\n"
+            "Pis, and network gear.";
         case H_HTTP: return
-            "A web server, unencrypted. This device is serving web pages -\n"
-            "often a router admin page, a printer page, or a smart-home UI.\n"
-            "Open http://<its-ip> in a browser to see it.";
+            "A web server (unencrypted). Often a router/printer/smart-home\n"
+            "admin page. Use OPEN to view it on your phone.";
         case H_HTTPS: return
-            "A web server over an encrypted (TLS) connection. Same idea as\n"
-            "HTTP but traffic is protected. Open https://<its-ip> to view.";
+            "A web server over an encrypted (TLS) connection. Use OPEN to\n"
+            "view it on your phone.";
         case H_SMB: return
-            "Windows-style file and printer sharing (also Samba on Linux/\n"
-            "NAS boxes). Seeing it open means this device offers shared\n"
-            "folders on the network.";
+            "Windows/Samba file & printer sharing. This device offers\n"
+            "shared folders on the network.";
         case H_RDP: return
-            "Remote Desktop. Lets someone view and control this computer's\n"
-            "full graphical desktop remotely. Almost always a Windows PC.";
+            "Remote Desktop - view/control this computer's desktop remotely.\n"
+            "Almost always a Windows PC.";
         case H_DNS: return
-            "The service that turns names (example.com) into IP addresses.\n"
-            "Your router or a Pi-hole-style box usually runs one.";
+            "Turns names into IP addresses. Your router or a Pi-hole box\n"
+            "usually runs one.";
         case H_FTP: return
-            "An old file-transfer service. Still seen on NAS boxes, cameras,\n"
-            "and older gear. Usually unencrypted, so treat it with care.";
+            "An old file-transfer service, often unencrypted. Seen on NAS\n"
+            "boxes and cameras.";
         case H_TELNET: return
-            "A very old remote-login service with NO encryption. If you see\n"
-            "it on your own gear, it is worth turning off in favor of SSH.";
+            "A very old remote login with NO encryption. On your own gear,\n"
+            "worth turning off in favor of SSH.";
         case H_VNC: return
-            "Another remote-desktop service, cross-platform. Lets someone\n"
-            "see and control this device's screen.";
+            "Cross-platform remote desktop - see/control this device's\n"
+            "screen.";
         case H_DB: return
-            "A database service (e.g. MySQL 3306, PostgreSQL 5432). The\n"
-            "device is running a database other machines can connect to.";
+            "A database service (MySQL 3306, PostgreSQL 5432). The device\n"
+            "runs a database other machines can connect to.";
         case H_PRINTER: return
-            "A network printer's raw print port. This device is a printer\n"
-            "(or a print server).";
+            "A network printer's raw print port - this device is a printer.";
         case H_MQTT: return
-            "A lightweight messaging service common in smart-home and IoT\n"
-            "setups - sensors and devices publish little messages to it.";
+            "A lightweight messaging service common in smart-home/IoT setups.";
         case H_AP: return
             "A WiFi access point - a router or hotspot broadcasting a\n"
-            "network. The C.H.I.P. is only listening to the beacons it sends\n"
-            "out; it is not connecting to or touching it.";
+            "network. The C.H.I.P. is only listening, not connecting.";
         case H_SSID: return
-            "The network's name - the text you see when you pick a WiFi to\n"
-            "join. '<hidden>' means the router is set not to broadcast it.";
+            "The network's name - what you see when picking a WiFi to join.\n"
+            "'<hidden>' means the router doesn't broadcast it.";
         case H_BSSID: return
-            "The hardware (MAC) address of that access point's radio -\n"
-            "a unique ID like AC:9E:17:00:00:01. Useful to tell apart two\n"
-            "access points sharing the same network name.";
+            "The hardware (MAC) address of that access point's radio - a\n"
+            "unique ID. Tells apart two APs with the same network name.";
         case H_SIGNAL: return
-            "How strong that access point is where the C.H.I.P. sits. From\n"
-            "nmcli it is 0-100 (higher = closer/stronger); from iw it is in\n"
-            "dBm (closer to 0 = stronger, e.g. -40 beats -80).";
+            "How strong the access point is here. From nmcli it's 0-100\n"
+            "(higher = stronger); from iw it's dBm (closer to 0 = stronger).";
         case H_ENC: return
-            "Whether the network is locked. 'wpa' = password-protected\n"
-            "(normal and good), 'wep' = old and weak, 'open' = no password.";
+            "Whether the network is locked: 'wpa' = password-protected\n"
+            "(good), 'wep' = old/weak, 'open' = no password.";
         case H_HELPMODE: return
-            "Help mode is ON. Tap any button to learn what it does without\n"
-            "triggering it, or tap data to learn what it means. Tap the ?\n"
-            "again to turn it off and use the buttons normally.";
+            "Help mode is ON. Tap a button to learn what it does without\n"
+            "firing it; tap data to learn what it means. Tap ? again to\n"
+            "turn it off.";
+        case H_KIND: return
+            "Ragnar's best guess at what this device IS, from its maker\n"
+            "(MAC vendor) and which services it has open. A guess, not\n"
+            "certain - a deep scan sharpens it.";
+        case H_OS: return
+            "The operating system, guessed from how the device responds to\n"
+            "a deep scan. Blank until you run Deep Scan on it.";
+        case H_TITLE: return
+            "The title of this device's web page, if it serves one - often\n"
+            "names the product (e.g. 'Pi-hole Admin'). From a deep scan.";
+        case H_PING: return
+            "Sends a few packets and times the round trip. Confirms the\n"
+            "device is reachable and shows how fast it responds. 'no reply'\n"
+            "means it's blocking pings or is off.";
+        case H_OPEN: return
+            "Shows a QR code for this device's web page. Scan it with your\n"
+            "phone's camera to open the page - handy for router, printer,\n"
+            "and smart-home admin screens.";
     }
     return "";
 }
@@ -265,7 +264,10 @@ struct Face {
 static Face face;
 
 #define MAXHOST 64
-struct Host { String ip, hostname, vendor, state, svc; bool deep; int nports; };
+struct Host {
+    String ip, hostname, vendor, state, kind, os, ping, title, svc;
+    bool deep; int nports;
+};
 static Host hosts[MAXHOST];
 static int hostCount = 0;
 
@@ -278,7 +280,7 @@ static int apCount = 0;
 enum {
     K_NONE = 0, K_TAB_HOME, K_TAB_HOSTS, K_TAB_AIR, K_HELPTOG, K_SCAN, K_RESCAN,
     K_SURVEY, K_DEEP, K_BACK, K_HOSTROW, K_SVCROW, K_APROW, K_PGUP, K_PGDN,
-    K_INFO
+    K_INFO, K_PING, K_OPEN
 };
 #define MAXREG 96
 struct Region { int16_t x, y, w, h; uint8_t kind; int16_t payload; uint8_t help; };
@@ -293,7 +295,7 @@ static void reg(int x, int y, int w, int h, uint8_t kind, int payload, uint8_t h
     }
 }
 
-// ---- text helpers -----------------------------------------------------------
+// ---- text + widget helpers --------------------------------------------------
 static void txt(int x, int y, const String& s, uint16_t c, int size, uint8_t datum) {
     canvas.setTextColor(c);
     canvas.setTextSize(size);
@@ -303,22 +305,17 @@ static void txt(int x, int y, const String& s, uint16_t c, int size, uint8_t dat
 #define TL (uint8_t)textdatum_t::top_left
 #define TC (uint8_t)textdatum_t::top_center
 #define TR (uint8_t)textdatum_t::top_right
-#define ML (uint8_t)textdatum_t::middle_left
 
 static void panel(int x, int y, int w, int h) {
     canvas.fillRoundRect(x, y, w, h, 12, COL_PANEL);
     canvas.drawRoundRect(x, y, w, h, 12, COL_EDGE);
 }
-
-// Draw a button and register it. In help mode its tap explains it (help),
-// otherwise it fires its action (kind).
 static void button(int x, int y, int w, int h, const String& lbl,
                    uint16_t accent, uint8_t kind, uint8_t help) {
     canvas.fillRoundRect(x, y, w, h, 10, accent);
     txt(x + w / 2, y + h / 2 - 12, lbl, COL_BG, 3, TC);
     reg(x, y, w, h, kind, 0, help);
 }
-
 static int splitStr(const String& s, char sep, String* out, int maxn) {
     int n = 0, start = 0;
     for (int i = 0; i <= (int)s.length(); i++) {
@@ -343,7 +340,6 @@ static String valueFor(const String& body, const char* key) {
     }
     return String();
 }
-
 static bool parseFace(const String& body) {
     if (valueFor(body, "ok") != "1") return false;
     face.ok = true; face.linked = true;
@@ -363,7 +359,6 @@ static bool parseFace(const String& body) {
     if (face.rank.length() == 0) face.rank = "Thrall";
     return true;
 }
-
 static void parseHosts(const String& body) {
     hostCount = 0;
     int at = 0;
@@ -373,13 +368,17 @@ static void parseHosts(const String& body) {
         String line = body.substring(at, nl);
         at = nl + 1;
         if (!line.startsWith("host=")) continue;
-        String f[6];
-        int n = splitStr(line.substring(5), '|', f, 6);
-        if (n < 5) continue;
+        String f[10];
+        int n = splitStr(line.substring(5), '|', f, 10);
+        if (n < 6) continue;
         Host& h = hosts[hostCount++];
         h.ip = f[0]; h.hostname = f[1]; h.vendor = f[2]; h.state = f[3];
-        h.deep = (n > 4 && f[4] == "1");
-        h.svc = (n > 5) ? f[5] : "";
+        h.deep = (f[4] == "1");
+        h.kind  = (n > 5) ? f[5] : "";
+        h.os    = (n > 6) ? f[6] : "";
+        h.ping  = (n > 7) ? f[7] : "";
+        h.title = (n > 8) ? f[8] : "";
+        h.svc   = (n > 9) ? f[9] : "";
         h.nports = 0;
         if (h.svc.length()) {
             h.nports = 1;
@@ -388,7 +387,6 @@ static void parseHosts(const String& body) {
         }
     }
 }
-
 static void parseAps(const String& body) {
     apCount = 0;
     int at = 0;
@@ -407,6 +405,24 @@ static void parseAps(const String& body) {
     }
 }
 
+// Build the best "open this device's web page" URL, or "" if none.
+static String webUrlFor(const Host& h) {
+    String s[48];
+    int n = splitStr(h.svc, ';', s, 48);
+    int best = 0;  // 443>80>8443>8080
+    String url = "";
+    for (int i = 0; i < n; i++) {
+        int c = s[i].indexOf(':');
+        if (c < 0) continue;
+        int port = s[i].substring(0, c).toInt();
+        if (port == 443 && best < 4) { url = "https://" + h.ip; best = 4; }
+        else if (port == 80 && best < 3) { url = "http://" + h.ip; best = 3; }
+        else if (port == 8443 && best < 2) { url = "https://" + h.ip + ":8443"; best = 2; }
+        else if (port == 8080 && best < 1) { url = "http://" + h.ip + ":8080"; best = 1; }
+    }
+    return url;
+}
+
 // ---- network ----------------------------------------------------------------
 static bool httpGet(const String& path, String& out) {
     if (WiFi.status() != WL_CONNECTED) return false;
@@ -420,28 +436,17 @@ static bool httpGet(const String& path, String& out) {
     http.end();
     return ok;
 }
-
-static void fetchFace() {
-    String b;
-    if (httpGet("/face", b)) parseFace(b);
-    else face.ok = false;
-}
-static void fetchHosts() {
-    String b;
-    if (httpGet("/hostlist", b)) parseHosts(b);
-}
-static void fetchAps() {
-    String b;
-    if (httpGet("/aps", b)) parseAps(b);
-}
+static void fetchFace() { String b; if (httpGet("/face", b)) parseFace(b); else face.ok = false; }
+static void fetchHosts() { String b; if (httpGet("/hostlist", b)) parseHosts(b); }
+static void fetchAps()  { String b; if (httpGet("/aps", b)) parseAps(b); }
 static void sendCmd(const String& op, const String& ip) {
     String dummy, p = "/cmd?op=" + op;
     if (ip.length()) p += "&ip=" + ip;
     httpGet(p, dummy);
 }
-static void setToast(const String& s) { toast = s; toastUntil = millis() + 4000; }
+static void setToast(const String& s) { toast = s; toastUntil = millis() + 4500; }
 
-// ---- the Viking helm --------------------------------------------------------
+// ---- helm -------------------------------------------------------------------
 static void drawHelm(int cx, int cy, int level, int R) {
     const int tier = level < 1 ? 1 : (level > 7 ? 7 : level);
     const uint16_t metal = (tier >= 5) ? COL_GOLD : COL_STEEL;
@@ -463,7 +468,7 @@ static void drawHelm(int cx, int cy, int level, int R) {
     canvas.fillCircle(cx + 36, cy + 34, 8, eye);
 }
 
-// ---- chrome (nav + status) --------------------------------------------------
+// ---- chrome -----------------------------------------------------------------
 static void drawNav() {
     canvas.fillRect(0, 0, SCR_W, 72, COL_PANEL);
     canvas.drawFastHLine(0, 72, SCR_W, COL_EDGE);
@@ -472,20 +477,17 @@ static void drawNav() {
     int tabScreen[3] = {SCR_HOME, SCR_HOSTS, SCR_AIR};
     int x = 0, w = 220;
     for (int i = 0; i < 3; i++) {
-        bool on = (screen == tabScreen[i]) ||
-                  (i == 1 && screen == SCR_DETAIL);
+        bool on = (screen == tabScreen[i]) || (i == 1 && screen == SCR_DETAIL);
         if (on) canvas.fillRect(x, 0, w, 72, COL_EDGE);
         txt(x + w / 2, 24, names[i], on ? COL_GOLD : COL_DIM, 3, TC);
         reg(x, 0, w, 72, kinds[i], 0, H_NONE);
         x += w;
     }
-    // help toggle
     uint16_t hc = helpMode ? COL_CYAN : COL_DIM;
     canvas.drawRoundRect(SCR_W - 190, 14, 176, 44, 10, hc);
     txt(SCR_W - 102, 24, helpMode ? "? HELP ON" : "? HELP", hc, 3, TC);
     reg(SCR_W - 190, 14, 176, 44, K_HELPTOG, 0, H_NONE);
 }
-
 static void drawStatus() {
     canvas.drawFastHLine(0, SCR_H - 54, SCR_W, COL_EDGE);
     const bool wifi = WiFi.status() == WL_CONNECTED;
@@ -509,14 +511,12 @@ static void drawHome() {
     drawHelm(234, 280, face.level, 130);
     txt(234, 430, face.rank, COL_GOLD, 5, TC);
     reg(24, 88, 420, 300, K_INFO, 0, H_RANK);
-    // XP line
     String xpl = face.next.length()
                ? (String(face.xp) + " XP, " + String(face.xpToNext) + " to " + face.next)
                : (String(face.xp) + " XP (max rank)");
     txt(234, 492, xpl, COL_DIM, 2, TC);
     reg(24, 500, 420, 60, K_INFO, 0, H_XP);
 
-    // stat tiles (each explains itself)
     int tx = 470, tw = SCR_W - tx - 24;
     int cw = (tw - 2 * 16) / 3, th = 150;
     const char* cap[3] = {"VILLAGES FOUND", "STILL STANDING", "LOOT"};
@@ -531,7 +531,6 @@ static void drawHome() {
         txt(x + cw / 2, th + 48, cap[i], COL_DIM, 2, TC);
         reg(x, 88, cw, th, K_INFO, 0, hp[i]);
     }
-    // treasures
     panel(tx, 254, tw, 150);
     txt(tx + 16, 266, "TREASURES", COL_DIM, 2, TL);
     reg(tx + 10, 262, 180, 36, K_INFO, 0, H_TREASURE);
@@ -551,15 +550,14 @@ static void drawHome() {
             chx += cwd + 10;
         }
     }
-    // SCAN NOW button
     button(tx, 440, 300, 90, "SCAN NOW", COL_AMBER, K_SCAN, H_SCAN);
-    txt(tx + 320, 470, face.op != "idle" && face.op.length()
+    txt(tx + 320, 470, (face.op != "idle" && face.op.length())
         ? ("busy: " + face.op) : "idle", COL_DIM, 2, TL);
 }
 
 // ---- HOSTS ------------------------------------------------------------------
 static const int ROWS_H = 6;
-static const int PAGE_Y = 548, PAGE_H = 60;   // pager sits clear below the rows
+static const int PAGE_Y = 548, PAGE_H = 60;
 static void drawHosts() {
     txt(24, 88, "DEVICES ON THE NETWORK", COL_AMBER, 3, TL);
     reg(24, 84, 560, 40, K_INFO, 0, H_HOST);
@@ -572,16 +570,17 @@ static void drawHosts() {
         int ry = y + i * (rh + 6);
         panel(24, ry, SCR_W - 48, rh);
         txt(40, ry + 16, h.ip, COL_PARCH, 3, TL);
-        txt(330, ry + 18, h.hostname.length() ? h.hostname : h.vendor, COL_DIM, 2, TL);
-        txt(SCR_W - 420, ry + 18, String(h.nports) + " open", COL_CYAN, 2, TL);
-        if (h.deep) txt(SCR_W - 240, ry + 18, "[deep]", COL_GOLD, 2, TL);
+        txt(330, ry + 10, h.kind.length() ? h.kind : "device", COL_CYAN, 2, TL);
+        txt(330, ry + 32, h.hostname.length() ? h.hostname : h.vendor, COL_DIM, 2, TL);
+        if (h.ping.length()) txt(SCR_W - 470, ry + 10, h.ping, COL_GOLD, 2, TL);
+        txt(SCR_W - 470, ry + 32, String(h.nports) + " open", COL_DIM, 2, TL);
+        if (h.deep) txt(SCR_W - 230, ry + 18, "[deep]", COL_GOLD, 2, TL);
         txt(SCR_W - 110, ry + 16, h.state == "up" ? "UP" : "--",
             h.state == "up" ? COL_AMBER : COL_STEELD, 3, TL);
         reg(24, ry, SCR_W - 48, rh, K_HOSTROW, start + i, H_HOST);
     }
     if (hostCount == 0)
         txt(SCR_W / 2, 320, "No devices yet - tap RESCAN", COL_DIM, 3, TC);
-    // paging
     int pages = (hostCount + ROWS_H - 1) / ROWS_H;
     if (pages > 1) {
         button(24, PAGE_Y, 160, PAGE_H, "< PREV", COL_EDGE, K_PGUP, H_NONE);
@@ -596,18 +595,30 @@ static void drawDetail() {
     if (selHost < 0 || selHost >= hostCount) { screen = SCR_HOSTS; return; }
     Host& h = hosts[selHost];
     button(24, 80, 150, 56, "< BACK", COL_EDGE, K_BACK, H_NONE);
-    txt(200, 90, h.ip, COL_GOLD, 4, TL);
-    txt(200, 136, (h.hostname.length() ? h.hostname : "(no name)") +
-        "   " + h.vendor, COL_DIM, 2, TL);
-    button(SCR_W - 300, 80, 276, 56, "DEEP SCAN", COL_AMBER, K_DEEP, H_DEEP);
 
-    txt(24, 180, h.deep ? "SERVICES (deep-scanned)" : "OPEN SERVICES", COL_AMBER, 3, TL);
-    txt(24, 214, "tap a service to learn what it is", COL_DIM, 2, TL);
+    // identity header
+    panel(190, 80, SCR_W - 214, 120);
+    txt(210, 90, h.ip, COL_GOLD, 4, TL);
+    txt(210, 140, h.kind.length() ? h.kind : "device", COL_CYAN, 3, TL);
+    reg(190, 80, (SCR_W - 214) / 2, 120, K_INFO, 0, H_KIND);
+    String right = h.hostname.length() ? h.hostname : h.vendor;
+    if (h.os.length()) right += "   OS: " + h.os;
+    txt(SCR_W - 40, 96, right, COL_DIM, 2, TR);
+    if (h.title.length()) txt(SCR_W - 40, 128, "web: " + h.title, COL_PARCH, 2, TR);
+    if (h.ping.length()) txt(SCR_W - 40, 160, "ping: " + h.ping, COL_GOLD, 2, TR);
+    reg(190 + (SCR_W - 214) / 2, 80, (SCR_W - 214) / 2, 120, K_INFO, 0, H_OS);
+
+    // action row
+    button(210, 214, 220, 64, "PING", COL_AMBER, K_PING, H_PING);
+    button(446, 214, 260, 64, "OPEN ON PHONE", COL_AMBER, K_OPEN, H_OPEN);
+    button(722, 214, 240, 64, "DEEP SCAN", COL_AMBER, K_DEEP, H_DEEP);
+
+    txt(24, 300, h.deep ? "SERVICES (deep-scanned)" : "OPEN SERVICES", COL_AMBER, 3, TL);
+    txt(24, 334, "tap a service to learn what it is", COL_DIM, 2, TL);
 
     String svcs[48];
     int n = splitStr(h.svc, ';', svcs, 48);
-    int y = 252, rh = 52;
-    int shown = 0;
+    int y = 374, rh = 50, shown = 0;
     for (int i = 0; i < n; i++) {
         if (svcs[i].length() == 0) continue;
         String p[3];
@@ -617,16 +628,15 @@ static void drawDetail() {
         int ry = y + shown * (rh + 6);
         if (ry > SCR_H - 110) break;
         panel(24, ry, SCR_W - 48, rh);
-        txt(40, ry + 14, "port " + p[0], COL_PARCH, 3, TL);
-        txt(260, ry + 16, pn > 1 ? p[1] : "", COL_CYAN, 3, TL);
-        if (pn > 2 && p[2].length())
-            txt(640, ry + 16, p[2], COL_DIM, 2, TL);
-        txt(SCR_W - 150, ry + 16, "what is this?", COL_GOLD, 2, TL);
+        txt(40, ry + 13, "port " + p[0], COL_PARCH, 3, TL);
+        txt(260, ry + 15, pn > 1 ? p[1] : "", COL_CYAN, 3, TL);
+        if (pn > 2 && p[2].length()) txt(620, ry + 15, p[2], COL_DIM, 2, TL);
+        txt(SCR_W - 150, ry + 15, "what is this?", COL_GOLD, 2, TL);
         reg(24, ry, SCR_W - 48, rh, K_SVCROW, port, svcHelp(port));
         shown++;
     }
     if (shown == 0)
-        txt(SCR_W / 2, 320, "No open services found on this device.", COL_DIM, 3, TC);
+        txt(SCR_W / 2, 420, "No open services found on this device.", COL_DIM, 3, TC);
 }
 
 // ---- AIRSPACE ---------------------------------------------------------------
@@ -634,7 +644,6 @@ static const int ROWS_A = 7;
 static void drawAir() {
     txt(24, 88, "WIFI AIRSPACE  (" + String(apCount) + " seen)", COL_AMBER, 3, TL);
     button(SCR_W - 300, 80, 276, 56, "SURVEY", COL_AMBER, K_SURVEY, H_SURVEY);
-    // header
     txt(40, 140, "NETWORK (SSID)", COL_DIM, 2, TL);
     reg(36, 136, 240, 32, K_INFO, 0, H_SSID);
     txt(640, 140, "SIGNAL", COL_DIM, 2, TL);
@@ -667,18 +676,30 @@ static void drawAir() {
     }
 }
 
-// ---- help overlay -----------------------------------------------------------
+// ---- overlays (help text, or OPEN QR) ---------------------------------------
 static void drawOverlay() {
+    if (openUrl.length()) {
+        canvas.fillRect(0, 0, SCR_W, SCR_H, COL_BG);
+        int w = 560, h = 600, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
+        panel(x, y, w, h);
+        canvas.fillRect(x, y, w, 8, COL_AMBER);
+        txt(x + w / 2, y + 28, "Scan to open on your phone", COL_GOLD, 3, TC);
+        txt(x + w / 2, y + 70, openUrl, COL_PARCH, 2, TC);
+        int q = 360;
+        canvas.fillRect(x + (w - q) / 2 - 8, y + 110 - 8, q + 16, q + 16, COL_PARCH);
+        canvas.qrcode(openUrl.c_str(), x + (w - q) / 2, y + 110, q, 6);
+        txt(x + w / 2, y + h - 44, "tap anywhere to close", COL_CYAN, 2, TC);
+        return;
+    }
     if (helpOpen == H_NONE) return;
-    canvas.fillRect(0, 0, SCR_W, SCR_H, COL_BG);   // simple opaque backdrop
+    canvas.fillRect(0, 0, SCR_W, SCR_H, COL_BG);
     int w = 900, h = 440, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
     panel(x, y, w, h);
     canvas.fillRect(x, y, w, 8, COL_AMBER);
     txt(x + 32, y + 36, helpTitle(helpOpen), COL_GOLD, 4, TL);
     canvas.drawFastHLine(x + 32, y + 92, w - 64, COL_EDGE);
-    String body = helpBody(helpOpen);
     String lines[12];
-    int n = splitStr(body, '\n', lines, 12);
+    int n = splitStr(helpBody(helpOpen), '\n', lines, 12);
     for (int i = 0; i < n; i++)
         txt(x + 32, y + 116 + i * 34, lines[i], COL_PARCH, 2, TL);
     txt(x + w / 2, y + h - 44, "tap anywhere to close", COL_CYAN, 2, TC);
@@ -698,7 +719,7 @@ static void render() {
     canvas.pushSprite(0, 0);
 }
 
-// ---- tap handling -----------------------------------------------------------
+// ---- actions ----------------------------------------------------------------
 static void act(uint8_t kind, int payload) {
     switch (kind) {
         case K_TAB_HOME: screen = SCR_HOME; break;
@@ -714,7 +735,21 @@ static void act(uint8_t kind, int payload) {
             if (selHost >= 0 && selHost < hostCount) {
                 sendCmd("deep", hosts[selHost].ip);
                 setToast("deep scan started");
-                refetchHostsAt = millis() + 9000;
+                refetchHostsAt = millis() + 12000;
+            }
+            break;
+        case K_PING:
+            if (selHost >= 0 && selHost < hostCount) {
+                sendCmd("ping", hosts[selHost].ip);
+                setToast("pinging...");
+                refetchHostsAt = millis() + 4000;
+            }
+            break;
+        case K_OPEN:
+            if (selHost >= 0 && selHost < hostCount) {
+                String u = webUrlFor(hosts[selHost]);
+                if (u.length()) openUrl = u;
+                else setToast("no web page on this device");
             }
             break;
         case K_BACK: screen = SCR_HOSTS; break;
@@ -724,28 +759,22 @@ static void act(uint8_t kind, int payload) {
             else { if (hostPage > 0) hostPage--; }
             break;
         case K_PGDN:
-            if (screen == SCR_AIR) {
-                if ((apPage + 1) * ROWS_A < apCount) apPage++;
-            } else {
-                if ((hostPage + 1) * ROWS_H < hostCount) hostPage++;
-            }
+            if (screen == SCR_AIR) { if ((apPage + 1) * ROWS_A < apCount) apPage++; }
+            else { if ((hostPage + 1) * ROWS_H < hostCount) hostPage++; }
             break;
         default: break;
     }
 }
-
 static void handleTap(int tx, int ty) {
-    if (helpOpen != H_NONE) { helpOpen = H_NONE; return; }   // any tap closes help
+    if (openUrl.length()) { openUrl = ""; return; }
+    if (helpOpen != H_NONE) { helpOpen = H_NONE; return; }
     for (int i = 0; i < regN; i++) {
         Region& r = regs[i];
         if (tx >= r.x && tx < r.x + r.w && ty >= r.y && ty < r.y + r.h) {
             bool actionable = (r.kind != K_INFO && r.kind != K_SVCROW &&
                                r.kind != K_APROW);
-            if (r.help != H_NONE && (helpMode || !actionable)) {
-                helpOpen = r.help;           // explain it
-            } else {
-                act(r.kind, r.payload);      // do it
-            }
+            if (r.help != H_NONE && (helpMode || !actionable)) helpOpen = r.help;
+            else act(r.kind, r.payload);
             return;
         }
     }
@@ -758,12 +787,8 @@ static void splash(const String& line, uint16_t c) {
     txt(SCR_W / 2, SCR_H / 2 + 20, line, c, 3, TC);
     canvas.pushSprite(0, 0);
 }
-
 static void wifiConnect() {
-    if (strlen(RAGNAR_WIFI_SSID) == 0) {
-        splash("No WiFi configured in the build", COL_RED);
-        return;
-    }
+    if (strlen(RAGNAR_WIFI_SSID) == 0) { splash("No WiFi configured in the build", COL_RED); return; }
     WiFi.mode(WIFI_STA);
     WiFi.begin(RAGNAR_WIFI_SSID, RAGNAR_WIFI_PASS);
     uint32_t t0 = millis();
@@ -772,7 +797,6 @@ static void wifiConnect() {
         delay(400);
     }
 }
-
 void setup() {
     Serial.begin(SERIAL_BAUD);
     delay(300);
@@ -792,35 +816,20 @@ void setup() {
     fetchFace();
     render();
 }
-
 void loop() {
     static uint32_t lastPoll = 0, lastX = 0, lastY = 0;
     static bool wasDown = false;
     bool changed = false;
-
     lgfx::touch_point_t tp;
     int nt = display.getTouch(&tp, 1);
     if (nt > 0) { lastX = tp.x; lastY = tp.y; wasDown = true; }
-    else if (wasDown) {
-        wasDown = false;
-        handleTap(lastX, lastY);
-        changed = true;
-    }
+    else if (wasDown) { wasDown = false; handleTap(lastX, lastY); changed = true; }
 
     uint32_t now = millis();
-    if (now - lastPoll >= RAGNAR_POLL_MS) {
-        lastPoll = now;
-        fetchFace();
-        changed = true;
-    }
-    if (refetchHostsAt && now >= refetchHostsAt) {
-        refetchHostsAt = 0; fetchHosts(); changed = true;
-    }
-    if (refetchApsAt && now >= refetchApsAt) {
-        refetchApsAt = 0; fetchAps(); changed = true;
-    }
+    if (now - lastPoll >= RAGNAR_POLL_MS) { lastPoll = now; fetchFace(); changed = true; }
+    if (refetchHostsAt && now >= refetchHostsAt) { refetchHostsAt = 0; fetchHosts(); changed = true; }
+    if (refetchApsAt && now >= refetchApsAt) { refetchApsAt = 0; fetchAps(); changed = true; }
     if (toast.length() && now >= toastUntil) { toast = ""; changed = true; }
-
     if (changed) render();
     delay(30);
 }
