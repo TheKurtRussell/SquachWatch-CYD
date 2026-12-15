@@ -7938,7 +7938,33 @@ void setup() {
     bootStage(9);
 #endif
     applyBrightness();
-    // After a wipe the board comes back the way the wipe asked: straight to the
+    #if defined(TAB5)
+    // --- Ragnar dual-boot: brief "tap for Ragnar" window at boot. Uses
+    // SquatchWatch's own tft + pollTouch (both fully up by now); if nothing is
+    // tapped within 3s it falls through and SquatchWatch boots as normal. The
+    // other OTA slot holds Ragnar; esp_ota_get_next_update_partition finds it.
+    {
+        tft.fillScreen(TFT_BLACK);
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextSize(3);
+        tft.drawString("Tap screen for RAGNAR", tft.width() / 2, tft.height() / 2 - 40);
+        tft.setTextSize(2);
+        tft.drawString("...or wait for SquatchWatch", tft.width() / 2, tft.height() / 2 + 24);
+        const uint32_t rg_t0 = millis();
+        while (millis() - rg_t0 < 3000) {
+            if (pollTouch().valid) {
+                const esp_partition_t* rg_other = esp_ota_get_next_update_partition(nullptr);
+                if (rg_other && esp_ota_set_boot_partition(rg_other) == ESP_OK) {
+                    delay(120);
+                    esp_restart();
+                }
+            }
+            delay(20);
+        }
+    }
+#endif
+	// After a wipe the board comes back the way the wipe asked: straight to the
     // main screen, unlocked, with no splash and no boot quip, after a duress
     // PIN -- so it reads as an unlock and not a restart -- or locked after the
     // tenth wrong guess.
