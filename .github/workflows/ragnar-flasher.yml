@@ -1,5 +1,14 @@
 name: Ragnar flasher
 
+# Builds the Ragnar console (tab5-ragnar) AND full SquatchWatch (tab5) in the
+# cloud, then publishes an ESP Web Tools flasher page to GitHub Pages with two
+# install options:
+#   - Ragnar only          : full flash, Ragnar in app0
+#   - Ragnar + SquatchWatch : dual-boot, SquatchWatch in app0 (default boot),
+#                             Ragnar in app1, tap to switch each way
+# WiFi creds + agent URL are injected from repo Secrets/Variables into a
+# git-ignored header, so they never live in the source.
+
 on:
   workflow_dispatch:
   push:
@@ -43,12 +52,14 @@ jobs:
               f.write("#define RAGNAR_WIFI_SSID %s\n" % c(os.environ.get("WIFI_SSID", "")))
               f.write("#define RAGNAR_WIFI_PASS %s\n" % c(os.environ.get("WIFI_PASS", "")))
               f.write("#define RAGNAR_URL %s\n" % c(url))
-          print("wrote src/ragnar_secrets.h (ssid set:",
-                bool(os.environ.get("WIFI_SSID")), "url:", url, ")")
+          print("wrote src/ragnar_secrets.h")
           PY
 
-      - name: Build tab5-ragnar
+      - name: Build Ragnar console (tab5-ragnar)
         run: pio run -e tab5-ragnar
+
+      - name: Build SquatchWatch (tab5)
+        run: pio run -e tab5
 
       - name: Assemble flasher site
         run: |
@@ -56,10 +67,13 @@ jobs:
           mkdir -p site
           cp ragnar-flasher/index.html site/
           cp ragnar-flasher/manifest-tab5-ragnar.json site/
-          B=.pio/build/tab5-ragnar
-          cp "$B/bootloader.bin" site/tab5-ragnar-bootloader.bin
-          cp "$B/partitions.bin" site/tab5-ragnar-partitions.bin
-          cp "$B/firmware.bin"   site/tab5-ragnar-firmware.bin
+          cp ragnar-flasher/manifest-ragnar-dualboot.json site/
+          R=.pio/build/tab5-ragnar
+          S=.pio/build/tab5
+          cp "$R/bootloader.bin" site/tab5-ragnar-bootloader.bin
+          cp "$R/partitions.bin" site/tab5-ragnar-partitions.bin
+          cp "$R/firmware.bin"   site/tab5-ragnar-firmware.bin
+          cp "$S/firmware.bin"   site/tab5-sw-firmware.bin
           BA=$(ls ~/.platformio/packages/framework-arduinoespressif32*/tools/partitions/boot_app0.bin | head -n1)
           cp "$BA" site/tab5-ragnar-boot_app0.bin
           echo "Flasher site contents:"; ls -l site
