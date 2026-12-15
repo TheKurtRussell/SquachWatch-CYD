@@ -1,0 +1,17 @@
+{
+  "name": "Ragnar + SquatchWatch (dual-boot, M5Stack Tab5)",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-P4",
+      "parts": [
+        { "path": "tab5-ragnar-bootloader.bin", "offset": 8192 },
+        { "path": "tab5-ragnar-partitions.bin", "offset": 32768 },
+        { "path": "tab5-ragnar-boot_app0.bin",  "offset": 57344 },
+        { "path": "tab5-sw-firmware.bin",        "offset": 65536 },
+        { "path": "tab5-ragnar-firmware.bin",    "offset": 6356992 }
+      ]
+    }
+  ]
+}
