@@ -19,6 +19,7 @@
 #include <M5GFX.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <esp_ota_ops.h>      // swap to the other app slot (SquatchWatch)
 
 #if defined(__has_include)
 #  if __has_include("ragnar_secrets.h")
@@ -77,7 +78,7 @@ enum {
     H_SCAN, H_RESCAN, H_DEEP, H_SURVEY, H_HOST, H_PORT, H_SSH, H_HTTP, H_HTTPS,
     H_SMB, H_RDP, H_DNS, H_FTP, H_TELNET, H_VNC, H_DB, H_PRINTER, H_MQTT,
     H_AP, H_SSID, H_BSSID, H_SIGNAL, H_ENC, H_HELPMODE,
-    H_KIND, H_OS, H_TITLE, H_PING, H_OPEN
+    H_KIND, H_OS, H_TITLE, H_PING, H_OPEN, H_SWAP
 };
 static int helpOpen = H_NONE;
 
@@ -118,6 +119,7 @@ static const char* helpTitle(int t) {
         case H_TITLE: return "Web page title";
         case H_PING: return "Ping";
         case H_OPEN: return "Open on phone";
+        case H_SWAP: return "Swap to SquatchWatch";
     }
     return "";
 }
@@ -230,7 +232,12 @@ static const char* helpBody(int t) {
         case H_OPEN: return
             "Shows a QR code for this device's web page. Scan it with your\n"
             "phone's camera to open the page - handy for router, printer,\n"
-            "and smart-home admin screens.";
+            "and smart-home admin screens. Your phone must be on the same\n"
+            "WiFi network as the C.H.I.P.";
+        case H_SWAP: return
+            "Reboots the Tab5 into SquatchWatch (it lives in the other app\n"
+            "slot). Tap once to arm, tap again to confirm. To come back to\n"
+            "Ragnar, tap the screen when SquatchWatch is starting up.";
     }
     return "";
 }
@@ -280,7 +287,7 @@ static int apCount = 0;
 enum {
     K_NONE = 0, K_TAB_HOME, K_TAB_HOSTS, K_TAB_AIR, K_HELPTOG, K_SCAN, K_RESCAN,
     K_SURVEY, K_DEEP, K_BACK, K_HOSTROW, K_SVCROW, K_APROW, K_PGUP, K_PGDN,
-    K_INFO, K_PING, K_OPEN
+    K_INFO, K_PING, K_OPEN, K_SWAP
 };
 #define MAXREG 96
 struct Region { int16_t x, y, w, h; uint8_t kind; int16_t payload; uint8_t help; };
@@ -409,16 +416,16 @@ static void parseAps(const String& body) {
 static String webUrlFor(const Host& h) {
     String s[48];
     int n = splitStr(h.svc, ';', s, 48);
-    int best = 0;  // 443>80>8443>8080
+    int best = 0;  // prefer plain http (opens cleanly on phones): 80>8080>443>8443
     String url = "";
     for (int i = 0; i < n; i++) {
         int c = s[i].indexOf(':');
         if (c < 0) continue;
         int port = s[i].substring(0, c).toInt();
-        if (port == 443 && best < 4) { url = "https://" + h.ip; best = 4; }
-        else if (port == 80 && best < 3) { url = "http://" + h.ip; best = 3; }
-        else if (port == 8443 && best < 2) { url = "https://" + h.ip + ":8443"; best = 2; }
-        else if (port == 8080 && best < 1) { url = "http://" + h.ip + ":8080"; best = 1; }
+        if (port == 80 && best < 4) { url = "http://" + h.ip; best = 4; }
+        else if (port == 8080 && best < 3) { url = "http://" + h.ip + ":8080"; best = 3; }
+        else if (port == 443 && best < 2) { url = "https://" + h.ip; best = 2; }
+        else if (port == 8443 && best < 1) { url = "https://" + h.ip + ":8443"; best = 1; }
     }
     return url;
 }
@@ -445,6 +452,18 @@ static void sendCmd(const String& op, const String& ip) {
     httpGet(p, dummy);
 }
 static void setToast(const String& s) { toast = s; toastUntil = millis() + 4500; }
+
+// Reboot into the other app slot (SquatchWatch). esp_ota_get_next_update_
+// partition returns whichever OTA slot we are NOT running from, so no slot
+// number is hardcoded and this is symmetric with SquatchWatch's return patch.
+static void bootOtherSlot() {
+    const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+    if (other && esp_ota_set_boot_partition(other) == ESP_OK) {
+        delay(150);
+        esp_restart();
+    }
+    setToast("swap failed - is SquatchWatch flashed?");
+}
 
 // ---- helm -------------------------------------------------------------------
 static void drawHelm(int cx, int cy, int level, int R) {
@@ -553,6 +572,8 @@ static void drawHome() {
     button(tx, 440, 300, 90, "SCAN NOW", COL_AMBER, K_SCAN, H_SCAN);
     txt(tx + 320, 470, (face.op != "idle" && face.op.length())
         ? ("busy: " + face.op) : "idle", COL_DIM, 2, TL);
+    // swap to the SquatchWatch slot (two-tap confirm)
+    button(54, 566, 360, 52, "SWAP -> SQUATCHWATCH", COL_EDGE, K_SWAP, H_SWAP);
 }
 
 // ---- HOSTS ------------------------------------------------------------------
@@ -752,6 +773,12 @@ static void act(uint8_t kind, int payload) {
                 else setToast("no web page on this device");
             }
             break;
+        case K_SWAP: {
+            static uint32_t armed = 0;
+            if (millis() - armed < 3000) { setToast("swapping..."); bootOtherSlot(); }
+            else { armed = millis(); setToast("tap SWAP again to boot SquatchWatch"); }
+            break;
+        }
         case K_BACK: screen = SCR_HOSTS; break;
         case K_HOSTROW: selHost = payload; screen = SCR_DETAIL; break;
         case K_PGUP:
